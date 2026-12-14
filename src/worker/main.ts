@@ -65,6 +65,23 @@ function plain(text: string): string {
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
 }
 
+/** A line that is only an agent's interface (box frames, the input box) and says nothing. */
+const CHROME = /^[\s│┃┆┇┊┋╭╮╰╯┌┐└┘├┤┬┴┼─━═\-_=·•*>\]\[(){}|+`~]*$/;
+
+/** What an agent said on its screen: control sequences, frames and blank runs removed, the newest lines kept. */
+function screenText(text: string): string {
+  const lines = plain(text)
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim() && !CHROME.test(line));
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (kept.length && kept[kept.length - 1] === line) continue;
+    kept.push(line);
+  }
+  return kept.slice(-40).join("\n").slice(-8000);
+}
+
 const finished = (state: string) => state === "done" || state === "idle";
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -152,8 +169,8 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
         store.patchLaunch(id, { output: text ?? launch.output, endedAt: new Date().toISOString() });
         return;
       }
-      const lines = await adapter.readTerminal(id, 120);
-      store.patchLaunch(id, { output: plain(lines.join("\n")).trim().slice(-8000), endedAt: new Date().toISOString() });
+      const lines = await adapter.readTerminal(id, 200);
+      store.patchLaunch(id, { output: screenText(lines.join("\n")), endedAt: new Date().toISOString() });
     } catch {
       // The terminal may be gone already; the launch keeps what it had.
     }

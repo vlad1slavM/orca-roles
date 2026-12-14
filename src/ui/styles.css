@@ -135,3 +135,40 @@ html.light .agent-avatar { border-color: color-mix(in srgb, var(--fg) 12%, trans
 .member-avatar { position: relative; display: inline-grid; place-items: center; flex: none; }
 .member-state { position: absolute; right: -3px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); border: 2px solid var(--card); }
 .member-state.live { animation: pulse 1.3s ease-in-out infinite; }
+
+/* The flow diagram's nodes and the handoff rows under it. */
+.flow-node {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: 100%;
+  max-height: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--card-fg);
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  overflow: hidden;
+}
+.flow-node > * { min-width: 0; }
+.flow-lead { border-color: var(--primary); }
+.flow-node-on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+.handoff { display: flex; gap: 10px; }
+.handoff-rail { position: relative; width: 14px; flex: none; }
+.handoff-rail::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; border-left: 1px solid var(--border); }
+.handoff-rail::after { content: ""; position: absolute; left: 6px; top: 15px; width: 8px; border-top: 1px solid var(--primary); }
+.handoff-body { flex: 1; min-width: 0; padding: 4px 0 6px; }
+.handoff-detail {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--muted);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}

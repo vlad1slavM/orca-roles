@@ -20121,6 +20121,16 @@ function promptOf(command) {
 function plain(text) {
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
 }
+var CHROME = /^[\s│┃┆┇┊┋╭╮╰╯┌┐└┘├┤┬┴┼─━═\-_=·•*>\]\[(){}|+`~]*$/;
+function screenText(text) {
+  const lines = plain(text).split("\n").map((line) => line.trimEnd()).filter((line) => line.trim() && !CHROME.test(line));
+  const kept = [];
+  for (const line of lines) {
+    if (kept.length && kept[kept.length - 1] === line) continue;
+    kept.push(line);
+  }
+  return kept.slice(-40).join("\n").slice(-8e3);
+}
 var finished = (state) => state === "done" || state === "idle";
 var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function activate(orca) {
@@ -20193,8 +20203,8 @@ ${leadPrompt(entry.roles, entry.file)}`);
         store.patchLaunch(id, { output: text ?? launch.output, endedAt: (/* @__PURE__ */ new Date()).toISOString() });
         return;
       }
-      const lines = await adapter.readTerminal(id, 120);
-      store.patchLaunch(id, { output: plain(lines.join("\n")).trim().slice(-8e3), endedAt: (/* @__PURE__ */ new Date()).toISOString() });
+      const lines = await adapter.readTerminal(id, 200);
+      store.patchLaunch(id, { output: screenText(lines.join("\n")), endedAt: (/* @__PURE__ */ new Date()).toISOString() });
     } catch {
     }
   };
