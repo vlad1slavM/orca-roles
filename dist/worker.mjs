@@ -99,6 +99,85 @@ var OrcaAdapter = class {
   }
 };
 
+// src/worker/opencode-db.ts
+import { execFile as execFile2 } from "node:child_process";
+import { homedir } from "node:os";
+import { join as join2 } from "node:path";
+var DATABASE = join2(homedir(), ".local", "share", "opencode", "opencode.db");
+var SQLITE = "/usr/bin/sqlite3";
+var literal = (value) => typeof value === "number" ? String(value) : `'${value.replace(/'/g, "''")}'`;
+function rows(sql) {
+  return new Promise((resolve, reject) => {
+    execFile2(SQLITE, ["-json", `file:${DATABASE}?mode=ro`, sql], { timeout: 1e4, maxBuffer: 16 * 1024 * 1024 }, (error62, stdout, stderr) => {
+      if (error62) return reject(new Error(String(stderr || error62.message).slice(0, 300)));
+      const text = stdout.trim();
+      if (!text) return resolve([]);
+      try {
+        const parsed = JSON.parse(text);
+        resolve(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        resolve([]);
+      }
+    });
+  });
+}
+function toSession(row) {
+  let model = null;
+  try {
+    const parsed = JSON.parse(String(row.model ?? "null"));
+    model = parsed?.id ? `${parsed.providerID ?? ""}/${parsed.id}`.replace(/^\//, "") : null;
+  } catch {
+    model = null;
+  }
+  const number4 = (value) => typeof value === "number" ? value : typeof value === "string" && value ? Number(value) : null;
+  return {
+    id: String(row.id ?? ""),
+    directory: String(row.directory ?? ""),
+    title: String(row.title ?? ""),
+    model,
+    timeCreated: number4(row.time_created) ?? 0,
+    timeBusy: number4(row.time_busy),
+    timeIdle: number4(row.time_idle),
+    idleOutcome: typeof row.idle_outcome === "string" ? row.idle_outcome : null
+  };
+}
+async function recentSession(directory, at, skip = [], windowMs = 10 * 6e4) {
+  const found = await rows(
+    `SELECT id, directory, title, model, time_created, time_busy, time_idle, idle_outcome FROM session_v2
+     WHERE directory = ${literal(directory)} AND time_created <= ${at + 5e3} AND time_created >= ${Math.max(0, at - windowMs)}
+     ORDER BY time_created DESC LIMIT 12;`
+  );
+  return found.map(toSession).find((session) => !skip.includes(session.id)) ?? null;
+}
+async function firstUserText(sessionId) {
+  const found = await rows(`SELECT data FROM session_message WHERE session_id = ${literal(sessionId)} AND type = 'user' ORDER BY seq LIMIT 1;`);
+  if (!found[0]) return null;
+  try {
+    const text = JSON.parse(found[0].data).text;
+    return typeof text === "string" ? text : null;
+  } catch {
+    return null;
+  }
+}
+async function lastAssistantText(sessionId) {
+  const found = await rows(
+    `SELECT m.seq AS seq, p.ordinal AS ordinal, p.data AS data FROM session_message m JOIN session_part p ON p.message_id = m.id
+     WHERE m.session_id = ${literal(sessionId)} AND m.type = 'assistant' AND p.type = 'text' ORDER BY m.seq DESC, p.ordinal DESC LIMIT 12;`
+  );
+  const texts = [];
+  let lastSeq = null;
+  for (const row of found) {
+    if (lastSeq !== null && row.seq !== lastSeq) break;
+    lastSeq = row.seq;
+    try {
+      const text = JSON.parse(row.data).text;
+      if (typeof text === "string" && text.trim()) texts.unshift(text);
+    } catch {
+    }
+  }
+  return texts.length ? texts.join("\n\n") : null;
+}
+
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
@@ -263,7 +342,7 @@ __export(external_exports, {
   ksuid: () => ksuid2,
   lazy: () => lazy,
   length: () => _length,
-  literal: () => literal,
+  literal: () => literal2,
   locales: () => locales_exports,
   looseObject: () => looseObject,
   looseRecord: () => looseRecord,
@@ -17198,7 +17277,7 @@ __export(schemas_exports2, {
   keyof: () => keyof,
   ksuid: () => ksuid2,
   lazy: () => lazy,
-  literal: () => literal,
+  literal: () => literal2,
   looseObject: () => looseObject,
   looseRecord: () => looseRecord,
   mac: () => mac2,
@@ -18461,7 +18540,7 @@ var ZodLiteral = /* @__PURE__ */ $constructor("ZodLiteral", (inst, def) => {
     }
   });
 });
-function literal(value, params) {
+function literal2(value, params) {
   return new ZodLiteral({
     type: "literal",
     values: Array.isArray(value) ? value : [value],
@@ -19909,7 +19988,7 @@ function chatNote() {
 
 // src/worker/roles-files.ts
 import { readdirSync, readFileSync } from "node:fs";
-import { join as join2 } from "node:path";
+import { join as join3 } from "node:path";
 function readRolesFile(path) {
   let text;
   try {
@@ -19925,7 +20004,7 @@ function readRolesFile(path) {
   }
 }
 function findRolesFile(root) {
-  const dir = join2(root, TEAMS_DIR);
+  const dir = join3(root, TEAMS_DIR);
   let names;
   try {
     names = readdirSync(dir).filter((entry) => entry.endsWith(".team.json"));
@@ -19933,7 +20012,7 @@ function findRolesFile(root) {
     return null;
   }
   if (names.length !== 1) return null;
-  return readRolesFile(join2(dir, names[0]));
+  return readRolesFile(join3(dir, names[0]));
 }
 
 // src/worker/store.ts
@@ -19994,6 +20073,10 @@ var Store = class {
     this.save();
     return record2;
   }
+  removeLaunch(id) {
+    this.state.launches = this.state.launches.filter((launch) => launch.id !== id);
+    this.save();
+  }
   patchLaunch(id, patch) {
     const launch = this.launch(id);
     if (!launch) return;
@@ -20039,41 +20122,96 @@ function plain(text) {
   return text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
 }
 var finished = (state) => state === "done" || state === "idle";
+var sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function activate(orca) {
   const adapter = new OrcaAdapter(orca);
   const store = new Store(orca);
   await store.load();
-  const adopted = /* @__PURE__ */ new Set();
   const worked = /* @__PURE__ */ new Set();
-  const adoptChat = async (terminalId, workspaceId) => {
-    try {
-      if (store.lead(terminalId)) return true;
-      if (!workspaceId) return false;
-      const path = (await adapter.listWorkspaces()).find((entry2) => entry2.id === workspaceId)?.path ?? null;
-      if (!path) return false;
-      const entry = findRolesFile(path);
-      if (!entry) return false;
-      store.setLead({ terminalId, workspaceId, path, teamName: entry.roles.name || entry.file, rolesFile: entry.file, adoptedAt: (/* @__PURE__ */ new Date()).toISOString(), state: "working" });
-      await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}
+  const classifying = /* @__PURE__ */ new Set();
+  const linkedSessions = () => [...store.launches().map((launch) => launch.sessionId), ...store.leads().map((lead) => lead.sessionId)].filter((id) => !!id);
+  const leadOf = (workspaceId) => store.leads().find((record2) => record2.workspaceId === workspaceId) ?? null;
+  const adoptChat = async (terminalId, workspaceId, path, entry, session) => {
+    const name2 = entry.roles.name || entry.file;
+    store.setLead({ terminalId, workspaceId, path, teamName: name2, rolesFile: entry.file, adoptedAt: (/* @__PURE__ */ new Date()).toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null });
+    await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}
 
 ${leadPrompt(entry.roles, entry.file)}`);
-      orca.log(`adopted chat as lead of "${entry.roles.name}" at ${path}`);
-      return true;
+    orca.log(`adopted chat as lead of "${entry.roles.name}" at ${path}`);
+    return true;
+  };
+  const classifyChat = async (terminalId, workspaceId) => {
+    try {
+      if (!workspaceId || store.lead(terminalId) || store.launch(terminalId)) return;
+      const path = (await adapter.listWorkspaces()).find((row) => row.id === workspaceId)?.path ?? null;
+      if (!path) return;
+      const entry = findRolesFile(path);
+      if (!entry) return;
+      const at = Date.now();
+      let session = await recentSession(path, at, linkedSessions());
+      if (!session) {
+        await sleep(1500);
+        session = await recentSession(path, at, linkedSessions());
+      }
+      if (!session) return;
+      const prompt = await firstUserText(session.id);
+      const role = prompt ? roleOf(prompt) : null;
+      if (prompt && role) {
+        const lead = leadOf(workspaceId);
+        store.addLaunch({
+          id: terminalId,
+          kind: "chat",
+          workspaceId,
+          workspacePath: path,
+          agent: "opencode",
+          model: session.model,
+          title: session.title,
+          sessionId: session.id,
+          command: "",
+          prompt,
+          role,
+          by: lead ? "lead" : "user",
+          leadId: lead?.terminalId ?? null,
+          state: "working",
+          startedAt: new Date(session.timeCreated || at).toISOString(),
+          endedAt: null,
+          output: null
+        });
+        return;
+      }
+      await adoptChat(terminalId, workspaceId, path, entry, session);
     } catch (error62) {
-      orca.log(`adopt: ${String(error62)}`);
-      return false;
+      orca.log(`classify chat: ${String(error62)}`);
     }
   };
-  const recordLaunch = (event) => {
+  const captureOutput = async (id) => {
+    const launch = store.launch(id);
+    if (!launch) return;
+    try {
+      if (launch.kind === "chat" && launch.sessionId) {
+        const text = await lastAssistantText(launch.sessionId);
+        store.patchLaunch(id, { output: text ?? launch.output, endedAt: (/* @__PURE__ */ new Date()).toISOString() });
+        return;
+      }
+      const lines = await adapter.readTerminal(id, 120);
+      store.patchLaunch(id, { output: plain(lines.join("\n")).trim().slice(-8e3), endedAt: (/* @__PURE__ */ new Date()).toISOString() });
+    } catch {
+    }
+  };
+  const recordTerminalLaunch = (event) => {
     const id = event.terminalId;
     if (!id || store.launch(id)) return;
     const prompt = promptOf(event.command);
     const lead = store.leads().find((entry) => entry.workspaceId === event.workspaceId && entry.state === "working") ?? null;
     store.addLaunch({
       id,
+      kind: "terminal",
       workspaceId: event.workspaceId,
       workspacePath: lead?.path ?? null,
       agent: event.agent,
+      model: null,
+      title: null,
+      sessionId: null,
       command: event.command,
       prompt,
       role: roleOf(prompt),
@@ -20085,12 +20223,12 @@ ${leadPrompt(entry.roles, entry.file)}`);
       output: null
     });
     if (!lead) {
-      void adapter.listWorkspaces().then((rows) => rows.find((row) => row.id === event.workspaceId)?.path ?? null).then((path) => path && store.patchLaunch(id, { workspacePath: path })).catch(() => void 0);
+      void adapter.listWorkspaces().then((rows2) => rows2.find((row) => row.id === event.workspaceId)?.path ?? null).then((path) => path && store.patchLaunch(id, { workspacePath: path })).catch(() => void 0);
     }
   };
   orca.hooks.on("agent.launch.before", (event, next) => {
     try {
-      recordLaunch(event);
+      recordTerminalLaunch(event);
     } catch (error62) {
       orca.log(`launch record: ${String(error62)}`);
     }
@@ -20099,30 +20237,25 @@ ${leadPrompt(entry.roles, entry.file)}`);
   orca.events.on("agent.status.changed", (payload) => {
     const terminalId = OrcaAdapter.handleOf(payload);
     if (!terminalId) return;
-    adapter.noteStatus({ ...payload, terminalId, state: String(payload.state ?? "") });
     const state = String(payload.state ?? "");
-    const lead = store.lead(terminalId);
-    if (lead) store.patchLeadState(terminalId, state);
+    adapter.noteStatus({ ...payload, terminalId, state });
+    if (store.lead(terminalId)) store.patchLeadState(terminalId, state);
     if (store.launch(terminalId)) {
       if (state === "working") worked.add(terminalId);
       store.patchLaunch(terminalId, { state });
-      if (finished(state) && worked.delete(terminalId)) {
-        setTimeout(() => {
-          void adapter.readTerminal(terminalId, 120).then((lines) => store.patchLaunch(terminalId, { output: plain(lines.join("\n")).trim().slice(-8e3), endedAt: (/* @__PURE__ */ new Date()).toISOString() })).catch(() => void 0);
-        }, 1500);
-      }
+      if (finished(state) && worked.delete(terminalId)) setTimeout(() => void captureOutput(terminalId), 1500);
+      return;
     }
-    if (isChatHandle(terminalId) && state === "working" && !adopted.has(terminalId) && !lead) {
-      void adoptChat(terminalId, payload.workspaceId ?? adapter.agents.get(terminalId)?.workspaceId ?? null).then((ok) => {
-        if (ok) adopted.add(terminalId);
-      });
+    if (isChatHandle(terminalId) && state === "working" && !classifying.has(terminalId)) {
+      classifying.add(terminalId);
+      void classifyChat(terminalId, payload.workspaceId ?? adapter.agents.get(terminalId)?.workspaceId ?? null).finally(() => classifying.delete(terminalId));
     }
   });
   orca.panels.handle("api.state", async () => {
     const focused = await adapter.focusedWorkspace();
-    const rows = await adapter.listWorkspaces();
+    const rows2 = await adapter.listWorkspaces();
     const workspaceId = focused?.workspaceId ?? null;
-    const row = rows.find((entry2) => entry2.id === workspaceId) ?? null;
+    const row = rows2.find((entry2) => entry2.id === workspaceId) ?? null;
     const path = row?.path ?? null;
     const entry = path ? findRolesFile(path) : null;
     const here = (record2) => !!workspaceId && record2.workspaceId === workspaceId || !!path && ("path" in record2 && record2.path === path || "workspacePath" in record2 && record2.workspacePath === path);

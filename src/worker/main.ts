@@ -1,10 +1,11 @@
 // The plugin's worker: every chat of a roles workspace becomes its lead (it gets the roles and the rules by mail),
-// and every agent launch is recorded with its context, so the panel can show who worked on what and what came back.
-// The lead delegates with Orca's own agent launching; this plugin orchestrates nothing itself.
+// and every agent the lead launches is recorded with its context, so the panel can show who worked on what and what
+// came back. The lead delegates with Orca's own agent launching; this plugin orchestrates nothing itself.
 import { OrcaAdapter, isChatHandle, type OrcaWorker } from "./adapter";
+import { firstUserText, lastAssistantText, recentSession } from "./opencode-db";
 import { chatNote, leadPrompt, roleOf } from "../shared/prompt";
-import { findRolesFile } from "./roles-files";
 import type { PanelState } from "../shared/views";
+import { findRolesFile, type RolesFileEntry } from "./roles-files";
 import { Store } from "./store";
 
 interface StatusPayload {
@@ -65,46 +66,114 @@ function plain(text: string): string {
 }
 
 const finished = (state: string) => state === "done" || state === "idle";
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export default async function activate(orca: OrcaWorker): Promise<void> {
   const adapter = new OrcaAdapter(orca);
   const store = new Store(orca);
   await store.load();
-  /** Chats this worker tried to make leads, so one chat is not adopted twice per run. */
-  const adopted = new Set<string>();
   /** Launches seen working: their output is read when the turn ends. */
   const worked = new Set<string>();
+  /** Chats being classified right now: a member the lead launched, or the person's chat that becomes the lead. */
+  const classifying = new Set<string>();
+
+  /** OpenCode sessions already linked to a launch or a lead. */
+  const linkedSessions = (): string[] => [...store.launches().map((launch) => launch.sessionId), ...store.leads().map((lead) => lead.sessionId)].filter((id): id is string => !!id);
+
+  /** The lead of a workspace that launched something: its newest lead record. */
+  const leadOf = (workspaceId: string | null) => store.leads().find((record) => record.workspaceId === workspaceId) ?? null;
 
   /** Makes a chat the lead of its workspace; true when it is one. */
-  const adoptChat = async (terminalId: string, workspaceId: string | null): Promise<boolean> => {
+  const adoptChat = async (terminalId: string, workspaceId: string, path: string, entry: RolesFileEntry, session: { id: string; title: string } | null): Promise<boolean> => {
+    const name = entry.roles.name || entry.file;
+    store.setLead({ terminalId, workspaceId, path, teamName: name, rolesFile: entry.file, adoptedAt: new Date().toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null });
+    await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}\n\n${leadPrompt(entry.roles, entry.file)}`);
+    orca.log(`adopted chat as lead of "${entry.roles.name}" at ${path}`);
+    return true;
+  };
+
+  /**
+   * A chat of a roles workspace that just started working: its own first message says what it is. A context packet
+   * with a role tag is a member the lead launched; anything else is the person's chat, which becomes the lead.
+   */
+  const classifyChat = async (terminalId: string, workspaceId: string | null): Promise<void> => {
     try {
-      if (store.lead(terminalId)) return true;
-      if (!workspaceId) return false;
-      const path = (await adapter.listWorkspaces()).find((entry) => entry.id === workspaceId)?.path ?? null;
-      if (!path) return false;
+      if (!workspaceId || store.lead(terminalId) || store.launch(terminalId)) return;
+      const path = (await adapter.listWorkspaces()).find((row) => row.id === workspaceId)?.path ?? null;
+      if (!path) return;
       const entry = findRolesFile(path);
-      if (!entry) return false;
-      store.setLead({ terminalId, workspaceId, path, teamName: entry.roles.name || entry.file, rolesFile: entry.file, adoptedAt: new Date().toISOString(), state: "working" });
-      await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}\n\n${leadPrompt(entry.roles, entry.file)}`);
-      orca.log(`adopted chat as lead of "${entry.roles.name}" at ${path}`);
-      return true;
+      if (!entry) return;
+      const at = Date.now();
+      let session = await recentSession(path, at, linkedSessions());
+      if (!session) {
+        // OpenCode may still be writing the session the status event is about.
+        await sleep(1500);
+        session = await recentSession(path, at, linkedSessions());
+      }
+      if (!session) return;
+      const prompt = await firstUserText(session.id);
+      const role = prompt ? roleOf(prompt) : null;
+      if (prompt && role) {
+        const lead = leadOf(workspaceId);
+        store.addLaunch({
+          id: terminalId,
+          kind: "chat",
+          workspaceId,
+          workspacePath: path,
+          agent: "opencode",
+          model: session.model,
+          title: session.title,
+          sessionId: session.id,
+          command: "",
+          prompt,
+          role,
+          by: lead ? "lead" : "user",
+          leadId: lead?.terminalId ?? null,
+          state: "working",
+          startedAt: new Date(session.timeCreated || at).toISOString(),
+          endedAt: null,
+          output: null,
+        });
+        return;
+      }
+      await adoptChat(terminalId, workspaceId, path, entry, session);
     } catch (error) {
-      orca.log(`adopt: ${String(error)}`);
-      return false;
+      orca.log(`classify chat: ${String(error)}`);
     }
   };
 
-  /** Records a launch: its context, and whether a working lead of that workspace started it or a person did. */
-  const recordLaunch = (event: LaunchEvent): void => {
+  /** Reads a finished launch's output: an OpenCode chat's last answer, or a terminal's last lines. */
+  const captureOutput = async (id: string): Promise<void> => {
+    const launch = store.launch(id);
+    if (!launch) return;
+    try {
+      if (launch.kind === "chat" && launch.sessionId) {
+        const text = await lastAssistantText(launch.sessionId);
+        store.patchLaunch(id, { output: text ?? launch.output, endedAt: new Date().toISOString() });
+        return;
+      }
+      const lines = await adapter.readTerminal(id, 120);
+      store.patchLaunch(id, { output: plain(lines.join("\n")).trim().slice(-8000), endedAt: new Date().toISOString() });
+    } catch {
+      // The terminal may be gone already; the launch keeps what it had.
+    }
+  };
+
+  /** Records a terminal launch: its context, and whether a working lead of that workspace started it or a person did. */
+  const recordTerminalLaunch = (event: LaunchEvent): void => {
     const id = event.terminalId;
     if (!id || store.launch(id)) return;
     const prompt = promptOf(event.command);
     const lead = store.leads().find((entry) => entry.workspaceId === event.workspaceId && entry.state === "working") ?? null;
     store.addLaunch({
       id,
+      kind: "terminal",
       workspaceId: event.workspaceId,
       workspacePath: lead?.path ?? null,
       agent: event.agent,
+      model: null,
+      title: null,
+      sessionId: null,
       command: event.command,
       prompt,
       role: roleOf(prompt),
@@ -126,7 +195,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 
   orca.hooks.on("agent.launch.before", (event: LaunchEvent, next: (event: LaunchEvent) => unknown) => {
     try {
-      recordLaunch(event);
+      recordTerminalLaunch(event);
     } catch (error) {
       orca.log(`launch record: ${String(error)}`);
     }
@@ -136,27 +205,19 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   orca.events.on("agent.status.changed", (payload: StatusPayload) => {
     const terminalId = OrcaAdapter.handleOf(payload);
     if (!terminalId) return;
-    adapter.noteStatus({ ...payload, terminalId, state: String(payload.state ?? "") });
     const state = String(payload.state ?? "");
-    const lead = store.lead(terminalId);
-    if (lead) store.patchLeadState(terminalId, state);
+    adapter.noteStatus({ ...payload, terminalId, state });
+    if (store.lead(terminalId)) store.patchLeadState(terminalId, state);
     if (store.launch(terminalId)) {
       if (state === "working") worked.add(terminalId);
       store.patchLaunch(terminalId, { state });
-      // A turn that ends after work: read the conclusion once the screen has settled.
-      if (finished(state) && worked.delete(terminalId)) {
-        setTimeout(() => {
-          void adapter
-            .readTerminal(terminalId, 120)
-            .then((lines) => store.patchLaunch(terminalId, { output: plain(lines.join("\n")).trim().slice(-8000), endedAt: new Date().toISOString() }))
-            .catch(() => undefined);
-        }, 1500);
-      }
+      // A turn that ends after work: read the conclusion once the screen, or the chat's store, has settled.
+      if (finished(state) && worked.delete(terminalId)) setTimeout(() => void captureOutput(terminalId), 1500);
+      return;
     }
-    if (isChatHandle(terminalId) && state === "working" && !adopted.has(terminalId) && !lead) {
-      void adoptChat(terminalId, payload.workspaceId ?? adapter.agents.get(terminalId)?.workspaceId ?? null).then((ok) => {
-        if (ok) adopted.add(terminalId);
-      });
+    if (isChatHandle(terminalId) && state === "working" && !classifying.has(terminalId)) {
+      classifying.add(terminalId);
+      void classifyChat(terminalId, payload.workspaceId ?? adapter.agents.get(terminalId)?.workspaceId ?? null).finally(() => classifying.delete(terminalId));
     }
   });
 

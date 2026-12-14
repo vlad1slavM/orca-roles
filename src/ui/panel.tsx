@@ -92,13 +92,14 @@ function Launch({ launch, now }: { launch: LaunchRecord; now: number }) {
           <div className="row" style={{ "--gap": "6px" } as CSSProperties}>
             <span className="strong">{launch.role ?? launch.agent}</span>
             <Badge>{launch.by === "lead" ? "лид" : "вручную"}</Badge>
+            <Badge>{launch.kind === "chat" ? "чат" : "терминал"}</Badge>
           </div>
           <div className="row tiny muted" style={{ "--gap": "6px" } as CSSProperties}>
             <Dot tone={stateTone(launch.state)} live={running} />
             <span>{STATE_LABEL[launch.state] ?? launch.state}</span>
             <span>· {clock(launch.startedAt)}</span>
             <span>· {duration(launch, now)}</span>
-            {launch.agent !== launch.role ? <span>· {launch.agent}</span> : null}
+            {launch.model || launch.agent !== launch.role ? <span>· {launch.model ?? launch.agent}</span> : null}
           </div>
         </div>
         <span className="muted">{open ? "▴" : "▾"}</span>

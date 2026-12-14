@@ -2,11 +2,18 @@ import type { RolesFile } from "./roles";
 
 /** One agent launch in a workspace: who started it, with which context, and what came back. */
 export interface LaunchRecord {
-  /** The terminal Orca started the agent in. */
+  /** The terminal Orca started the agent in; for a chat, its handle. */
   id: string;
+  /** "chat": an OpenCode chat the lead launched; "terminal": an agent CLI in a terminal. */
+  kind: "terminal" | "chat";
   workspaceId: string | null;
   workspacePath: string | null;
   agent: string;
+  /** The model a chat runs on, such as `zai/glm-5.3`; null for a terminal agent. */
+  model: string | null;
+  title: string | null;
+  /** The OpenCode session of a chat; null for a terminal agent. */
+  sessionId: string | null;
   command: string;
   /** The context packet: the launch command's prompt. */
   prompt: string;
@@ -30,6 +37,9 @@ export interface LeadRecord {
   rolesFile: string;
   adoptedAt: string;
   state: string;
+  /** The chat's OpenCode session, when it was found. */
+  sessionId: string | null;
+  title: string | null;
 }
 
 export interface PanelState {

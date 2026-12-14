@@ -75,6 +75,11 @@ export class Store {
     return record;
   }
 
+  removeLaunch(id: string): void {
+    this.state.launches = this.state.launches.filter((launch) => launch.id !== id);
+    this.save();
+  }
+
   patchLaunch(id: string, patch: Partial<LaunchRecord>): void {
     const launch = this.launch(id);
     if (!launch) return;
