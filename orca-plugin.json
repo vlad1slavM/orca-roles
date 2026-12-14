@@ -1,0 +1,58 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "roles",
+  "name": "Roles",
+  "version": "0.1.0",
+  "description": "Roles for Orca agents: a new chat in a workspace with a roles file becomes the lead, decides per request whether to delegate, and launches members with Orca's own agent launching. The panel shows the roles and, per workspace, every launch with the context passed and the output that came back.",
+  "author": {
+    "name": "vlad1slavM"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.259"
+  },
+  "repository": "https://github.com/vlad1slavM/orca-roles",
+  "main": "dist/worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "roles",
+        "title": "Roles",
+        "icon": "bot",
+        "entry": "dist/panel.html"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "agent:launch"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "terminal:send"
+    },
+    {
+      "kind": "storage:own"
+    }
+  ]
+}

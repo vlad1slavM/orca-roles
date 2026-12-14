@@ -1,0 +1,23 @@
+{
+  "name": "orca-roles",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Roles for Orca agents: every new chat in a workspace with a roles file becomes the lead, decides per request whether to delegate, and launches members with Orca's own agent launching. The panel shows the roles and, per workspace, every launch with the context passed and the output that came back.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.4",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "esbuild": "^0.25.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "typescript": "^5.9.3",
+    "zod": "^4.4.3"
+  }
+}
