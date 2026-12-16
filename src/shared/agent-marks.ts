@@ -21,7 +21,6 @@ const VENDOR_RULES: readonly (readonly [RegExp, string])[] = [
   [/gemini/, "gemini"],
   [/deepseek/, "deepseek"],
   [/qwen|qwq|qvq|tongyi/, "qwen"],
-  [/kimi|moonshot/, "kimi"],
   [/glm|zhipu|z-ai/, "zhipu"],
   [/minimax|abab/, "minimax"],
   [/grok|x-ai|xai\//, "xai"],
@@ -38,7 +37,7 @@ const VENDOR_RULES: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** The vendor a client's own models come from, for a model id that names none (such as "default"). */
-const CLIENT_VENDOR: Readonly<Record<string, string>> = { claude: "anthropic", codex: "openai", gemini: "gemini", "qwen-code": "qwen", kimi: "kimi" };
+const CLIENT_VENDOR: Readonly<Record<string, string>> = { claude: "anthropic", codex: "openai", gemini: "gemini", "qwen-code": "qwen" };
 
 /** The vendor of the model, from its id, else from the client when the id names none; null when neither tells. */
 export function modelVendor(model: string, provider = ""): string | null {

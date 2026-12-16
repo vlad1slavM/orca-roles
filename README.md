@@ -26,7 +26,7 @@
     { "name": "backend", "agent": "codex", "model": "gpt-5.5-codex", "surface": "terminal", "folders": ["api/"], "instructions": "Правила роли" }
   ],
   "candidates": [
-    { "name": "reviewer", "agent": "kimi", "notes": "Хорош в: ревью\nНе давать: правки кода" }
+    { "name": "reviewer", "agent": "codex", "notes": "Хорош в: ревью\nНе давать: правки кода" }
   ]
 }
 ```

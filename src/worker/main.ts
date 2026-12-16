@@ -3,9 +3,9 @@
 // came back. The lead delegates with Orca's own agent launching; this plugin orchestrates nothing itself.
 import { OrcaAdapter, isChatHandle, type OrcaWorker } from "./adapter";
 import { firstUserText, lastAssistantText, recentSession } from "./opencode-db";
-import { chatNote, leadPrompt, roleOf } from "../shared/prompt";
-import type { PanelState } from "../shared/views";
-import { findRolesFile, type RolesFileEntry } from "./roles-files";
+import { MESSAGE_PREFIX, chatNote, leadPrompt, roleOf } from "../shared/prompt";
+import type { LeadRecord, PanelState } from "../shared/views";
+import { findRolesFile, rolesFingerprint, type RolesFileEntry } from "./roles-files";
 import { Store } from "./store";
 
 interface StatusPayload {
@@ -103,7 +103,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   /** Makes a chat the lead of its workspace; true when it is one. */
   const adoptChat = async (terminalId: string, workspaceId: string, path: string, entry: RolesFileEntry, session: { id: string; title: string } | null): Promise<boolean> => {
     const name = entry.roles.name || entry.file;
-    store.setLead({ terminalId, workspaceId, path, teamName: name, rolesFile: entry.file, adoptedAt: new Date().toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null });
+    store.setLead({ terminalId, workspaceId, path, teamName: name, rolesFile: entry.file, adoptedAt: new Date().toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null, rolesFingerprint: rolesFingerprint(entry.file) });
     await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}\n\n${leadPrompt(entry.roles, entry.file)}`);
     orca.log(`adopted chat as lead of "${entry.roles.name}" at ${path}`);
     return true;
@@ -156,6 +156,24 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
       await adoptChat(terminalId, workspaceId, path, entry, session);
     } catch (error) {
       orca.log(`classify chat: ${String(error)}`);
+    }
+  };
+
+  /** Leads being brought up to date right now. */
+  const syncing = new Set<string>();
+
+  /** Sends a lead the roles again when their file changed since it last received them (it reads mail between turns). */
+  const syncLead = async (lead: LeadRecord): Promise<void> => {
+    try {
+      const entry = findRolesFile(lead.path);
+      if (!entry) return;
+      const fingerprint = rolesFingerprint(entry.file);
+      if (!fingerprint || fingerprint === lead.rolesFingerprint) return;
+      await adapter.mail(lead.terminalId, "Roles: роли изменились", `${MESSAGE_PREFIX} Файл ролей изменился. Вот актуальные роли и правила — дальше работай по ним.\n\n${leadPrompt(entry.roles, entry.file)}`);
+      store.setLead({ ...lead, rolesFingerprint: fingerprint });
+      orca.log(`sent the changed roles to a lead at ${lead.path}`);
+    } catch (error) {
+      orca.log(`sync lead: ${String(error)}`);
     }
   };
 
@@ -224,7 +242,14 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
     if (!terminalId) return;
     const state = String(payload.state ?? "");
     adapter.noteStatus({ ...payload, terminalId, state });
-    if (store.lead(terminalId)) store.patchLeadState(terminalId, state);
+    const asLead = store.lead(terminalId);
+    if (asLead) {
+      store.patchLeadState(terminalId, state);
+      if (state === "working" && !syncing.has(terminalId)) {
+        syncing.add(terminalId);
+        void syncLead(asLead).finally(() => syncing.delete(terminalId));
+      }
+    }
     if (store.launch(terminalId)) {
       if (state === "working") worked.add(terminalId);
       store.patchLaunch(terminalId, { state });

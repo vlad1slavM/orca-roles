@@ -41,7 +41,7 @@ export type RolesFile = z.infer<typeof RolesFileSchema>;
 /** Where roles files live in a workspace. */
 export const TEAMS_DIR = ".agents/teams";
 
-/** The agent and model as one label, such as `codex` or `kimi/kimi-k2`. */
+/** The agent and model as one label, such as `codex` or `opencode/zai/glm-5.3`. */
 export function runtimeLabel(runtime: Runtime): string {
   return runtime.model ? `${runtime.agent}/${runtime.model}` : runtime.agent;
 }

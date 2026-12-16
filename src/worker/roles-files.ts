@@ -1,4 +1,5 @@
 // Reading the roles file of a workspace: the same place as Ensemble's team file, `.agents/teams/*.team.json`.
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { RolesFileSchema, TEAMS_DIR, type RolesFile } from "../shared/roles";
@@ -35,4 +36,13 @@ export function findRolesFile(root: string): RolesFileEntry | null {
   }
   if (names.length !== 1) return null;
   return readRolesFile(join(dir, names[0]!));
+}
+
+/** A short fingerprint of the roles file's text; null when it cannot be read. */
+export function rolesFingerprint(path: string): string | null {
+  try {
+    return createHash("sha1").update(readFileSync(path, "utf8")).digest("hex").slice(0, 16);
+  } catch {
+    return null;
+  }
 }

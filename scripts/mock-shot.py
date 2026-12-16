@@ -61,7 +61,7 @@ state = {
                "Разобрал модуль scripts_v2: поля приходят из questionnaire.json, собираются в build_answer_name.\n1. answer.name — склейка полей анкеты\n2. apiresults2.name — заполняется из разделённых полей\n3. Отсутствующие поля не блокируют отправку\n\nПроверил тестами crm_script_tests.py — 42 passed."),
         launch(2, "frontend", "codex", None, "done", 184, "[role: frontend] Задача: найти, где интерфейс показывает ответ скрипта.\nЗона: frontend/src/modules/scripts-v2/.\nВерни: список компонентов с путями.",
                "Нашёл: ScriptWorkspace/, AutoQuestionnaire.tsx, хук useScriptRun.ts. Ответ скрипта собирается из answer.name; раздельных полей в интерфейсе нет."),
-        launch(3, "critic", "kimi", None, "working", 95, "[role: critic] План: (1) backend добавляет маппинг полей, (2) frontend показывает раздельные поля, (3) миграция без даунтайма.\nПокритикуй план: риски, дыры, пропущенные зависимости.", None),
+        launch(3, "critic", "codex", None, "working", 95, "[role: critic] План: (1) backend добавляет маппинг полей, (2) frontend показывает раздельные поля, (3) миграция без даунтайма.\nПокритикуй план: риски, дыры, пропущенные зависимости.", None),
         launch(4, "reviewer", "opencode", "zai/glm-5.3", "done", 60, "[role: reviewer] Проверь diff ветки feature/scripts2-fields: регрессии, границы, тесты.",
                "Два замечания:\n1. (блокер) миграция меняет тип колонки без отката\n2. (мелочь) нет теста на пустую анкету", "chat"),
         launch(5, "backend", "codex", None, "done", 140, "[role: backend] Доработка по ревью: добавить порядок отката миграции и тест на пустую анкету.",

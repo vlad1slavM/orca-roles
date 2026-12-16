@@ -19987,6 +19987,7 @@ function chatNote() {
 }
 
 // src/worker/roles-files.ts
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join as join3 } from "node:path";
 function readRolesFile(path) {
@@ -20013,6 +20014,13 @@ function findRolesFile(root) {
   }
   if (names.length !== 1) return null;
   return readRolesFile(join3(dir, names[0]));
+}
+function rolesFingerprint(path) {
+  try {
+    return createHash("sha1").update(readFileSync(path, "utf8")).digest("hex").slice(0, 16);
+  } catch {
+    return null;
+  }
 }
 
 // src/worker/store.ts
@@ -20143,7 +20151,7 @@ async function activate(orca) {
   const leadOf = (workspaceId) => store.leads().find((record2) => record2.workspaceId === workspaceId) ?? null;
   const adoptChat = async (terminalId, workspaceId, path, entry, session) => {
     const name2 = entry.roles.name || entry.file;
-    store.setLead({ terminalId, workspaceId, path, teamName: name2, rolesFile: entry.file, adoptedAt: (/* @__PURE__ */ new Date()).toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null });
+    store.setLead({ terminalId, workspaceId, path, teamName: name2, rolesFile: entry.file, adoptedAt: (/* @__PURE__ */ new Date()).toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null, rolesFingerprint: rolesFingerprint(entry.file) });
     await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}
 
 ${leadPrompt(entry.roles, entry.file)}`);
@@ -20192,6 +20200,22 @@ ${leadPrompt(entry.roles, entry.file)}`);
       await adoptChat(terminalId, workspaceId, path, entry, session);
     } catch (error62) {
       orca.log(`classify chat: ${String(error62)}`);
+    }
+  };
+  const syncing = /* @__PURE__ */ new Set();
+  const syncLead = async (lead) => {
+    try {
+      const entry = findRolesFile(lead.path);
+      if (!entry) return;
+      const fingerprint = rolesFingerprint(entry.file);
+      if (!fingerprint || fingerprint === lead.rolesFingerprint) return;
+      await adapter.mail(lead.terminalId, "Roles: роли изменились", `${MESSAGE_PREFIX} Файл ролей изменился. Вот актуальные роли и правила — дальше работай по ним.
+
+${leadPrompt(entry.roles, entry.file)}`);
+      store.setLead({ ...lead, rolesFingerprint: fingerprint });
+      orca.log(`sent the changed roles to a lead at ${lead.path}`);
+    } catch (error62) {
+      orca.log(`sync lead: ${String(error62)}`);
     }
   };
   const captureOutput = async (id) => {
@@ -20249,7 +20273,14 @@ ${leadPrompt(entry.roles, entry.file)}`);
     if (!terminalId) return;
     const state = String(payload.state ?? "");
     adapter.noteStatus({ ...payload, terminalId, state });
-    if (store.lead(terminalId)) store.patchLeadState(terminalId, state);
+    const asLead = store.lead(terminalId);
+    if (asLead) {
+      store.patchLeadState(terminalId, state);
+      if (state === "working" && !syncing.has(terminalId)) {
+        syncing.add(terminalId);
+        void syncLead(asLead).finally(() => syncing.delete(terminalId));
+      }
+    }
     if (store.launch(terminalId)) {
       if (state === "working") worked.add(terminalId);
       store.patchLaunch(terminalId, { state });

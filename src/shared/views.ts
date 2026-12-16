@@ -40,6 +40,8 @@ export interface LeadRecord {
   /** The chat's OpenCode session, when it was found. */
   sessionId: string | null;
   title: string | null;
+  /** The roles file as the lead last received it; a change makes the lead get the roles again. */
+  rolesFingerprint: string | null;
 }
 
 export interface PanelState {
