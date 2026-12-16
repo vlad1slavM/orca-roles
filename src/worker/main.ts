@@ -3,7 +3,7 @@
 // came back. The lead delegates with Orca's own agent launching; this plugin orchestrates nothing itself.
 import { OrcaAdapter, isChatHandle, type OrcaWorker } from "./adapter";
 import { firstUserText, lastAssistantText, recentSession } from "./opencode-db";
-import { MESSAGE_PREFIX, chatNote, leadPrompt, roleOf } from "../shared/prompt";
+import { MESSAGE_PREFIX, PROMPT_VERSION, chatNote, leadPrompt, roleOf } from "../shared/prompt";
 import type { LeadRecord, PanelState } from "../shared/views";
 import { findRolesFile, rolesFingerprint, type RolesFileEntry } from "./roles-files";
 import { Store } from "./store";
@@ -103,7 +103,7 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
   /** Makes a chat the lead of its workspace; true when it is one. */
   const adoptChat = async (terminalId: string, workspaceId: string, path: string, entry: RolesFileEntry, session: { id: string; title: string } | null): Promise<boolean> => {
     const name = entry.roles.name || entry.file;
-    store.setLead({ terminalId, workspaceId, path, teamName: name, rolesFile: entry.file, adoptedAt: new Date().toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null, rolesFingerprint: rolesFingerprint(entry.file) });
+    store.setLead({ terminalId, workspaceId, path, teamName: name, rolesFile: entry.file, adoptedAt: new Date().toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null, rolesFingerprint: told(entry.file) });
     await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}\n\n${leadPrompt(entry.roles, entry.file)}`);
     orca.log(`adopted chat as lead of "${entry.roles.name}" at ${path}`);
     return true;
@@ -161,13 +161,18 @@ export default async function activate(orca: OrcaWorker): Promise<void> {
 
   /** Leads being brought up to date right now. */
   const syncing = new Set<string>();
+  /** What a lead is told: the roles file's text and the version of these instructions. */
+  const told = (file: string): string | null => {
+    const fingerprint = rolesFingerprint(file);
+    return fingerprint ? `${fingerprint}:${PROMPT_VERSION}` : null;
+  };
 
   /** Sends a lead the roles again when their file changed since it last received them (it reads mail between turns). */
   const syncLead = async (lead: LeadRecord): Promise<void> => {
     try {
       const entry = findRolesFile(lead.path);
       if (!entry) return;
-      const fingerprint = rolesFingerprint(entry.file);
+      const fingerprint = told(entry.file);
       if (!fingerprint || fingerprint === lead.rolesFingerprint) return;
       await adapter.mail(lead.terminalId, "Roles: роли изменились", `${MESSAGE_PREFIX} Файл ролей изменился. Вот актуальные роли и правила — дальше работай по ним.\n\n${leadPrompt(entry.roles, entry.file)}`);
       store.setLead({ ...lead, rolesFingerprint: fingerprint });

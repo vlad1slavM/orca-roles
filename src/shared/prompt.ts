@@ -4,6 +4,9 @@ import { launchPrefix, runtimeLabel, type RolesFile } from "./roles";
 
 export const MESSAGE_PREFIX = "[roles]";
 
+/** Bumped whenever these instructions change: a lead gets them again when its copy is of an older version. */
+export const PROMPT_VERSION = 2;
+
 /** The role a launch's prompt names: the lead starts every context packet with `[role: name]`. */
 const ROLE_TAG = /^\s*\[role:\s*([^\]\n]{1,60})\]/i;
 
@@ -40,6 +43,7 @@ function launchLines(roles: RolesFile): string[] {
 /** The lead's standing instructions, sent to a chat when it becomes the lead of a roles workspace. */
 export function leadPrompt(roles: RolesFile, source: string): string {
   const hasCritic = [...roles.roles, ...roles.candidates].some((entry) => /critic|критик/i.test(entry.name));
+  const hasReviewer = [...roles.roles, ...roles.candidates].some((entry) => /review|ревью/i.test(entry.name));
   return [
     `${MESSAGE_PREFIX} Ты — главный агент (лид) этого воркспейса. Пользователь общается с тобой; другие агенты работают на тебя, каждый в своём терминале в этом же воркспейсе.`,
     roles.goal.trim() ? `Цель команды: ${roles.goal.trim()}` : "",
@@ -59,6 +63,9 @@ export function leadPrompt(roles: RolesFile, source: string): string {
     "- Один запуск = одна роль + одна самодостаточная задача. Агент видит только текст промпта: включи туда роль, задачу, зону и файлы, критерии готовности и что вернуть в ответе.",
     "- Начинай промпт с тега роли: `[role: <имя роли>]` — по нему панель показывает, кто над чем работал.",
     "- Кандидату давай работу только по его описанию; «не давать» в описании — жёсткое правило.",
+    ...(hasReviewer
+      ? ["- Готовую работу, меняющую поведение, отдай на ревью кандидату reviewer до отчёта пользователю: запусти его с `[role: reviewer]` и контекстом — что менялось и зачем, какие файлы и коммиты проверять, критерии приёмки. Замечания-блокеры верни исполнителю на доработку; вердикт и правки после ревью включи в отчёт."]
+      : []),
     ...(hasCritic ? ["- Большую задачу сначала отдай критику план на критику; замечания прими или опровергни одной строкой — потом запускай работу."] : []),
     "- Не жди агентов в команде и не опрашивай их терминалы: Орка вернёт их ответы в чат (Update from worker). Закончи свой ход после запуска.",
     "- Когда все ответы пришли, собери итог и отчитайся пользователю: что сделано, кем, что проверено, что осталось.",

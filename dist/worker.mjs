@@ -19930,6 +19930,7 @@ function launchPrefix(runtime) {
 
 // src/shared/prompt.ts
 var MESSAGE_PREFIX = "[roles]";
+var PROMPT_VERSION = 2;
 var ROLE_TAG = /^\s*\[role:\s*([^\]\n]{1,60})\]/i;
 function roleOf(prompt) {
   return ROLE_TAG.exec(prompt)?.[1]?.trim() ?? null;
@@ -19957,6 +19958,7 @@ function launchLines(roles) {
 }
 function leadPrompt(roles, source) {
   const hasCritic = [...roles.roles, ...roles.candidates].some((entry) => /critic|критик/i.test(entry.name));
+  const hasReviewer = [...roles.roles, ...roles.candidates].some((entry) => /review|ревью/i.test(entry.name));
   return [
     `${MESSAGE_PREFIX} Ты — главный агент (лид) этого воркспейса. Пользователь общается с тобой; другие агенты работают на тебя, каждый в своём терминале в этом же воркспейсе.`,
     roles.goal.trim() ? `Цель команды: ${roles.goal.trim()}` : "",
@@ -19976,6 +19978,7 @@ function leadPrompt(roles, source) {
     "- Один запуск = одна роль + одна самодостаточная задача. Агент видит только текст промпта: включи туда роль, задачу, зону и файлы, критерии готовности и что вернуть в ответе.",
     "- Начинай промпт с тега роли: `[role: <имя роли>]` — по нему панель показывает, кто над чем работал.",
     "- Кандидату давай работу только по его описанию; «не давать» в описании — жёсткое правило.",
+    ...hasReviewer ? ["- Готовую работу, меняющую поведение, отдай на ревью кандидату reviewer до отчёта пользователю: запусти его с `[role: reviewer]` и контекстом — что менялось и зачем, какие файлы и коммиты проверять, критерии приёмки. Замечания-блокеры верни исполнителю на доработку; вердикт и правки после ревью включи в отчёт."] : [],
     ...hasCritic ? ["- Большую задачу сначала отдай критику план на критику; замечания прими или опровергни одной строкой — потом запускай работу."] : [],
     "- Не жди агентов в команде и не опрашивай их терминалы: Орка вернёт их ответы в чат (Update from worker). Закончи свой ход после запуска.",
     "- Когда все ответы пришли, собери итог и отчитайся пользователю: что сделано, кем, что проверено, что осталось.",
@@ -20151,7 +20154,7 @@ async function activate(orca) {
   const leadOf = (workspaceId) => store.leads().find((record2) => record2.workspaceId === workspaceId) ?? null;
   const adoptChat = async (terminalId, workspaceId, path, entry, session) => {
     const name2 = entry.roles.name || entry.file;
-    store.setLead({ terminalId, workspaceId, path, teamName: name2, rolesFile: entry.file, adoptedAt: (/* @__PURE__ */ new Date()).toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null, rolesFingerprint: rolesFingerprint(entry.file) });
+    store.setLead({ terminalId, workspaceId, path, teamName: name2, rolesFile: entry.file, adoptedAt: (/* @__PURE__ */ new Date()).toISOString(), state: "working", sessionId: session?.id ?? null, title: session?.title ?? null, rolesFingerprint: told(entry.file) });
     await adapter.mail(terminalId, `Roles: ты главный агент («${entry.roles.name || "команда"}»)`, `${chatNote()}
 
 ${leadPrompt(entry.roles, entry.file)}`);
@@ -20203,11 +20206,15 @@ ${leadPrompt(entry.roles, entry.file)}`);
     }
   };
   const syncing = /* @__PURE__ */ new Set();
+  const told = (file2) => {
+    const fingerprint = rolesFingerprint(file2);
+    return fingerprint ? `${fingerprint}:${PROMPT_VERSION}` : null;
+  };
   const syncLead = async (lead) => {
     try {
       const entry = findRolesFile(lead.path);
       if (!entry) return;
-      const fingerprint = rolesFingerprint(entry.file);
+      const fingerprint = told(entry.file);
       if (!fingerprint || fingerprint === lead.rolesFingerprint) return;
       await adapter.mail(lead.terminalId, "Roles: роли изменились", `${MESSAGE_PREFIX} Файл ролей изменился. Вот актуальные роли и правила — дальше работай по ним.
 
